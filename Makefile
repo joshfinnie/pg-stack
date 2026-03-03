@@ -1,4 +1,4 @@
-.PHONY: init infra ansible wait deploy destroy ssh
+.PHONY: init infra ansible platform projects ssl wait deploy destroy ssh psql
 
 TF_DIR=infra/terraform
 ANSIBLE_DIR=ansible
@@ -21,6 +21,15 @@ wait:
 ansible:
 	cd $(ANSIBLE_DIR) && ansible-playbook -i inventory.ini --ask-vault-pass $(if $(TAGS),--tags $(TAGS),) pg.yaml
 
+platform:
+	cd $(ANSIBLE_DIR) && ansible-playbook -i inventory.ini --ask-vault-pass --tags platform pg.yaml
+
+projects:
+	cd $(ANSIBLE_DIR) && ansible-playbook -i inventory.ini --ask-vault-pass --tags projects pg.yaml
+
+ssl:
+	cd $(ANSIBLE_DIR) && ansible-playbook -i inventory.ini --ask-vault-pass --tags ssl pg.yaml
+
 deploy: infra wait ansible
 
 destroy:
@@ -29,3 +38,8 @@ destroy:
 ssh:
 	@SSH_CMD=$$(cd $(TF_DIR) && terraform output -raw ssh_command); \
 	bash -c "$$SSH_CMD"
+
+psql:
+	@test -n "$(DB)" || (echo "Usage: make psql DB=<dbname>"; exit 1)
+	@IP=$$(cd $(TF_DIR) && terraform output -raw droplet_ip); \
+	psql -h $$IP -p 6432 -U $(DB)_user $(DB)

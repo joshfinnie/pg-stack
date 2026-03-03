@@ -29,7 +29,24 @@
   command: docker compose up -d
   args:
     chdir: "{{ home_dir }}/platform"
-  become_user: "{{ ansible_user }}"
+  tags: [platform]
+
+- name: Wait for PostgreSQL to be ready
+  command: docker exec pg-core pg_isready -U postgres
+  register: pg_ready
+  retries: 10
+  delay: 3
+  until: pg_ready.rc == 0
+  changed_when: false
+  tags: [platform]
+
+- name: Re-set postgres password with MD5 encryption
+  shell: |
+    docker exec -i pg-core psql -U postgres <<'EOF'
+    SET password_encryption = 'md5';
+    ALTER USER postgres WITH PASSWORD '{{ pg_root_password }}';
+    EOF
+  changed_when: false
   tags: [platform]
 
 - name: Schedule daily backup

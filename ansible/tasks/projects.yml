@@ -10,12 +10,9 @@
 - name: Provision project database and user
   shell: |
     docker exec -i pg-core psql -U postgres <<'EOF'
-    DO $$
-    BEGIN
-      IF NOT EXISTS (SELECT FROM pg_database WHERE datname = '{{ item.name }}') THEN
-        CREATE DATABASE {{ item.name }};
-      END IF;
-    END $$;
+    SELECT format('CREATE DATABASE %I', '{{ item.name }}')
+    WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{{ item.name }}')
+    \gexec
     DO $$
     BEGIN
       IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ item.name }}_user') THEN

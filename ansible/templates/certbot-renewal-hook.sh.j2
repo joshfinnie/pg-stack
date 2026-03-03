@@ -1,0 +1,6 @@
+#!/bin/bash
+cp /etc/letsencrypt/live/{{ domain }}/fullchain.pem {{ home_dir }}/platform/certs/fullchain.pem
+cp /etc/letsencrypt/live/{{ domain }}/privkey.pem {{ home_dir }}/platform/certs/privkey.pem
+chmod 644 {{ home_dir }}/platform/certs/fullchain.pem
+chmod 644 {{ home_dir }}/platform/certs/privkey.pem
+docker compose -f {{ home_dir }}/platform/docker-compose.yml restart pgbouncer

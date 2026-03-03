@@ -17,3 +17,4 @@
     - import_tasks: tasks/docker.yml
     - import_tasks: tasks/platform.yml
     - import_tasks: tasks/projects.yml
+    - import_tasks: tasks/ssl.yml

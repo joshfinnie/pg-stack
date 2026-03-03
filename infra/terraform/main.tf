@@ -45,6 +45,12 @@ resource "digitalocean_firewall" "pg_fw" {
 
   inbound_rule {
     protocol         = "tcp"
+    port_range       = "80"
+    source_addresses = ["0.0.0.0/0", "::/0"]
+  }
+
+  inbound_rule {
+    protocol         = "tcp"
     port_range       = "6432"
     source_addresses = ["0.0.0.0/0", "::/0"]
   }
