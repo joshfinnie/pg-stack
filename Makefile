@@ -19,16 +19,16 @@ wait:
 	@echo "SSH is ready!"
 
 ansible:
-	cd $(ANSIBLE_DIR) && ansible-playbook -i inventory.ini --ask-vault-pass $(if $(TAGS),--tags $(TAGS),) pg.yaml
+	cd $(ANSIBLE_DIR) && ansible-playbook --ask-vault-pass $(if $(TAGS),--tags $(TAGS),) pg.yaml
 
 platform:
-	cd $(ANSIBLE_DIR) && ansible-playbook -i inventory.ini --ask-vault-pass --tags platform pg.yaml
+	cd $(ANSIBLE_DIR) && ansible-playbook --ask-vault-pass --tags platform pg.yaml
 
 projects:
-	cd $(ANSIBLE_DIR) && ansible-playbook -i inventory.ini --ask-vault-pass --tags projects pg.yaml
+	cd $(ANSIBLE_DIR) && ansible-playbook --ask-vault-pass --tags projects pg.yaml
 
 ssl:
-	cd $(ANSIBLE_DIR) && ansible-playbook -i inventory.ini --ask-vault-pass --tags ssl pg.yaml
+	cd $(ANSIBLE_DIR) && ansible-playbook --ask-vault-pass --tags ssl pg.yaml
 
 deploy: infra wait ansible
 
