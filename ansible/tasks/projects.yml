@@ -5,6 +5,7 @@
   delay: 3
   until: pg_ready.rc == 0
   changed_when: false
+  when: project_filter is not defined
   tags: [projects]
 
 - name: Provision project database and user
@@ -21,7 +22,7 @@
     END $$;
     GRANT ALL PRIVILEGES ON DATABASE {{ item.name }} TO {{ item.name }}_user;
     EOF
-  loop: "{{ projects }}"
+  loop: "{{ projects | selectattr('name', 'equalto', project_filter) | list if project_filter is defined else projects }}"
   changed_when: false
   tags: [projects]
 
@@ -29,6 +30,6 @@
   shell: >
     docker exec -i pg-core psql -U postgres -d {{ item.name }} -c
     "GRANT ALL ON SCHEMA public TO {{ item.name }}_user"
-  loop: "{{ projects }}"
+  loop: "{{ projects | selectattr('name', 'equalto', project_filter) | list if project_filter is defined else projects }}"
   changed_when: false
   tags: [projects]

@@ -7,4 +7,4 @@ certbot_email: josh@jfin.us
 # Add the matching password to vault_project_passwords in the vault.
 projects:
   - name: tikicompass
-#   - name: analytics
+  - name: frndcrm

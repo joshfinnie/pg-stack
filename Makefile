@@ -27,6 +27,10 @@ platform:
 projects:
 	cd $(ANSIBLE_DIR) && ansible-playbook --ask-vault-pass --tags projects pg.yaml
 
+add-project:
+	@test -n "$(DB)" || (echo "Usage: make add-project DB=<name>"; exit 1)
+	cd $(ANSIBLE_DIR) && ansible-playbook --ask-vault-pass --tags projects -e "project_filter=$(DB)" pg.yaml
+
 ssl:
 	cd $(ANSIBLE_DIR) && ansible-playbook --ask-vault-pass --tags ssl pg.yaml
 
