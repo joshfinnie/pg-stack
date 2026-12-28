@@ -65,6 +65,14 @@ jobs:
       - run: docker compose -f platform/docker-compose.yml config --quiet
         env:
           PG_ROOT_PASSWORD: unused
+          COMPOSE_PROFILES: logs
+      - name: Test the log collector
+        run: |
+          docker compose -f platform/docker-compose.yml run --rm --no-deps \
+            vector test /etc/vector/vector.yaml /etc/vector/tests.yaml
+        env:
+          PG_ROOT_PASSWORD: unused
+          POSTHOG_KEY: unused
 
   secrets:
     runs-on: ubuntu-24.04

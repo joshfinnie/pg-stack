@@ -7,6 +7,8 @@ services:
     environment:
       POSTGRES_PASSWORD: ${PG_ROOT_PASSWORD}
       POSTGRES_HOST_AUTH_METHOD: md5
+    labels:
+      logs.service: postgres
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
@@ -19,6 +21,7 @@ services:
     logging:
       driver: "json-file"
       options:
+        labels: "logs.service"
         max-size: "50m"
         max-file: "5"
 
@@ -52,5 +55,33 @@ services:
         max-size: "50m"
         max-file: "5"
 
+  # Started only when COMPOSE_PROFILES in .env includes logs.
+  vector:
+    image: timberio/vector:0.64.0-alpine
+    container_name: pg-logs
+    profiles: [logs]
+    restart: always
+    command: ["--config", "/etc/vector/vector.yaml", "--watch-config", "--watch-config-method", "poll"]
+    environment:
+      POSTHOG_HOST: ${POSTHOG_HOST:-https://us.i.posthog.com}
+      POSTHOG_KEY: ${POSTHOG_KEY:-}
+      VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION: "true"
+    volumes:
+      - ./vector:/etc/vector:ro
+      - ../logs:/logs:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - vector:/var/lib/vector
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    cpus: 0.25
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   pgdata:
+  vector:

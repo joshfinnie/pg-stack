@@ -57,6 +57,9 @@ Add your secrets:
 ```yaml
 vault_pg_root_password: "a-strong-root-password"
 
+# Optional, for logs and alerts
+# vault_posthog_key: "phc_..."
+
 # Created in step 5
 vault_porkbun_api_key: "pk1_..."
 vault_porkbun_secret_key: "sk1_..."
@@ -205,7 +208,7 @@ These scripts run on the server (SSH in first with `make ssh`):
 # View logs
 docker logs pg-core
 docker logs pg-bouncer
-cat ~/scripts/backup.log
+cat ~/logs/backup.log
 
 # Test certificate renewal without replacing the certificate
 sudo certbot renew --dry-run
@@ -249,7 +252,8 @@ State can contain sensitive values, so never commit it.
 ## Checks
 
 GitHub Actions checks every pull request: Ansible syntax and lint, Terraform
-formatting and validation, shell scripts, the Compose file, and leaked secrets.
+formatting and validation, shell scripts, the Compose file, the log collector's
+rules, and leaked secrets.
 It needs no credentials and never connects to the server.
 
 ## Off-server backups
@@ -269,25 +273,75 @@ backups, and overwritten ones stay recoverable for 90 days.
    terraform apply -var bucket_name=YOUR-BUCKET
    ```
 
-2. Optionally, create a daily check on [Healthchecks.io](https://healthchecks.io)
-   to get an email when a backup fails or does not arrive.
-3. Create the upload key and copy it to the server:
+2. Create the upload key and copy it to the server:
 
    ```bash
-   ./create-key.sh https://hc-ping.com/YOUR-CHECK
+   ./create-key.sh
    ssh USER@DROPLET_IP mkdir -p -m 700 .config
    scp -p pg-backup.env USER@DROPLET_IP:.config/
    ```
 
-4. Run `make platform` to install the AWS CLI and the new script, then run
+3. Run `make platform` to install the AWS CLI and the new script, then run
    `./scripts/backup.sh` on the server.
-5. On your own computer, check that the backup restores:
+4. On your own computer, check that the backup restores:
 
    ```bash
    ./scripts/restore_test.sh s3://YOUR-BUCKET
    ```
 
 Repeat the last step now and then.
+
+To get an email when a backup fails or does not run, set up
+[logs and alerts](#logs-and-alerts).
+
+## Logs and alerts
+
+With a [PostHog](https://posthog.com) project key, the server sends PostHog:
+
+- **PostgreSQL warnings and errors.** Queries, `DETAIL` lines, quoted values and
+  email addresses are removed first, because they can hold people's data.
+  Messages that an application raises itself can still contain other values.
+- **The backup log.**
+- **A `database_backup_succeeded` event** after each backup reaches S3.
+
+1. Add the project's key, which starts with `phc_`, to the vault as
+   `vault_posthog_key`. For PostHog's EU cloud, also change `posthog_host` in
+   `ansible/group_vars/pg/vars.yml`.
+2. Run `make platform`. The first time, this restarts PostgreSQL for a few
+   seconds.
+3. Run `./scripts/backup.sh` on the server, then find the event in PostHog.
+4. In PostHog, save this SQL insight and add a daily alert for a value below 1.
+   Schedule it for after the backup, for example at 5:00 UTC:
+
+   ```sql
+   SELECT count() AS backups
+   FROM events
+   WHERE event = 'database_backup_succeeded'
+     AND timestamp > now() - INTERVAL 25 HOUR
+   ```
+
+[Vector](https://vector.dev) collects the logs, using the settings in
+`platform/vector/`. It can read every container's files, but only sends logs from
+containers that opt in. To add a container, including one from another Compose
+project on the server, give it a name and list the label in its logging options:
+
+```yaml
+labels:
+  logs.service: myapp
+logging:
+  driver: json-file
+  options:
+    labels: logs.service
+```
+
+Its logs are sent in full, so keep private data out of them. The tests for these
+rules also run on every pull request:
+
+```bash
+cd platform
+PG_ROOT_PASSWORD=unused docker compose run --rm --no-deps vector \
+  test /etc/vector/vector.yaml /etc/vector/tests.yaml
+```
 
 ## Project structure
 
@@ -321,7 +375,8 @@ pg-core/
 │   ├── outputs.tf
 │   └── create-key.sh              # Creates the server's upload key
 ├── platform/
-│   ├── docker-compose.yml         # PostgreSQL + PgBouncer
+│   ├── docker-compose.yml         # PostgreSQL + PgBouncer + log collector
+│   ├── vector/                    # What the log collector sends, and its tests
 │   └── .env                       # Generated from vault at deploy time (git-ignored)
 └── scripts/
     ├── backup.sh                  # Daily backup, with optional S3 upload
