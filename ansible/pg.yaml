@@ -1,5 +1,7 @@
-- hosts: pg
-  become: yes
+---
+- name: Set up the PostgreSQL server
+  hosts: pg
+  become: true
 
   vars:
     ansible_python_interpreter: /usr/bin/python3
@@ -9,13 +11,24 @@
 
   handlers:
     - name: Restart SSH
-      systemd:
+      ansible.builtin.systemd:
         name: ssh
         state: restarted
 
+    - name: Restart PgBouncer
+      ansible.builtin.command: docker compose restart pgbouncer
+      args:
+        chdir: "{{ home_dir }}/platform"
+      changed_when: true
+
   tasks:
-    - import_tasks: tasks/security.yml
-    - import_tasks: tasks/docker.yml
-    - import_tasks: tasks/platform.yml
-    - import_tasks: tasks/projects.yml
-    - import_tasks: tasks/ssl.yml
+    - name: Secure the server
+      ansible.builtin.import_tasks: tasks/security.yml
+    - name: Install Docker
+      ansible.builtin.import_tasks: tasks/docker.yml
+    - name: Deploy the platform
+      ansible.builtin.import_tasks: tasks/platform.yml
+    - name: Provision projects
+      ansible.builtin.import_tasks: tasks/projects.yml
+    - name: Set up TLS
+      ansible.builtin.import_tasks: tasks/ssl.yml

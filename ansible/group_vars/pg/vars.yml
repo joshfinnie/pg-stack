@@ -1,3 +1,4 @@
+---
 pg_root_password: "{{ vault_pg_root_password }}"
 project_passwords: "{{ vault_project_passwords }}"
 porkbun_api_key: "{{ vault_porkbun_api_key }}"

@@ -207,6 +207,12 @@ cd ~/platform && docker compose pull && docker compose up -d
 gunzip -c ~/backups/all-YYYY-MM-DD.sql.gz | docker exec -i pg-core psql -U postgres
 ```
 
+## Checks
+
+GitHub Actions checks every pull request: Ansible syntax and lint, Terraform
+formatting and validation, shell scripts, the Compose file, and leaked secrets.
+It needs no credentials and never connects to the server.
+
 ## Off-server backups
 
 `scripts/backup.sh` also uploads to S3 when `~/.config/pg-backup.env` exists on
@@ -248,6 +254,7 @@ somewhere safe.
 
 ```
 pg-core/
+├── .github/workflows/checks.yml   # Checks for every pull request
 ├── Makefile
 ├── ansible/
 │   ├── ansible.cfg

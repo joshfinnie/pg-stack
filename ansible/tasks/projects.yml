@@ -1,5 +1,6 @@
+---
 - name: Wait for PostgreSQL to be ready
-  command: docker exec pg-core pg_isready -U postgres
+  ansible.builtin.command: docker exec pg-core pg_isready -U postgres
   register: pg_ready
   retries: 10
   delay: 3
@@ -9,7 +10,7 @@
   tags: [projects]
 
 - name: Provision project database and user
-  shell: |
+  ansible.builtin.shell: |
     docker exec -i pg-core psql -U postgres <<'EOF'
     SELECT format('CREATE DATABASE %I', '{{ item.name }}')
     WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{{ item.name }}')
@@ -27,7 +28,7 @@
   tags: [projects]
 
 - name: Grant schema public to project users
-  shell: >
+  ansible.builtin.shell: >
     docker exec -i pg-core psql -U postgres -d {{ item.name }} -c
     "GRANT ALL ON SCHEMA public TO {{ item.name }}_user"
   loop: "{{ projects | selectattr('name', 'equalto', project_filter) | list if project_filter is defined else projects }}"
