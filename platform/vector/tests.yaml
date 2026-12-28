@@ -1,0 +1,218 @@
+tests:
+  - name: Containers that have not opted in are ignored
+    inputs:
+      - insert_at: opted_in
+        type: log
+        log_fields:
+          message: '{"log":"private\n","stream":"stdout","time":"2026-01-02T03:04:05.123456789Z"}'
+    no_outputs_from: [opted_in]
+
+  - name: Opted-in containers keep their service, time and level
+    inputs:
+      - insert_at: opted_in
+        type: log
+        log_fields:
+          message: '{"log":"\u001b[33m WARN\u001b[0m app: slow\n","stream":"stdout","attrs":{"logs.service":"app"},"time":"2026-01-02T03:04:05.123456789Z"}'
+    outputs:
+      - extract_from: other_services
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.service, "app")
+              assert_eq!(.message, "WARN app: slow")
+              assert_eq!(.level, "warn")
+              assert_eq!(.timestamp, t'2026-01-02T03:04:05.123456789Z')
+
+  - name: Records match the OpenTelemetry format
+    inputs:
+      - insert_at: otlp
+        type: vrl
+        source: |
+          . = {
+            "service": "app",
+            "message": "hello",
+            "level": "fatal",
+            "timestamp": t'2026-01-02T03:04:05Z'
+          }
+    outputs:
+      - extract_from: otlp
+        conditions:
+          - type: vrl
+            source: |
+              resource = .resourceLogs[0]
+              assert_eq!(resource.resource.attributes[0].value.stringValue, "app")
+              record = resource.scopeLogs[0].logRecords[0]
+              assert_eq!(record.body.stringValue, "hello")
+              assert_eq!(record.severityNumber, 21)
+              assert_eq!(record.timeUnixNano, 1767323045000000000)
+
+  - name: "PostgreSQL errors keep their constraint"
+    inputs:
+      - insert_at: postgres
+        type: log
+        log_fields:
+          service: postgres
+          message: "2026-01-02 03:04:05.678 UTC [42] ERROR:  duplicate key value violates unique constraint \"users_email_key\""
+    outputs:
+      - extract_from: postgres
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "duplicate key value violates unique constraint <users_email_key>")
+              assert_eq!(.level, "error")
+
+  - name: "PostgreSQL errors lose their values"
+    inputs:
+      - insert_at: postgres
+        type: log
+        log_fields:
+          service: postgres
+          message: "2026-01-02 03:04:05.678 UTC [42] ERROR:  invalid input syntax for type integer: \"Jo \"J\" Doe\""
+    outputs:
+      - extract_from: postgres
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "invalid input syntax for type integer: [removed]")
+              assert_eq!(.level, "error")
+
+  - name: "PostgreSQL values that span lines are removed"
+    inputs:
+      - insert_at: postgres
+        type: log
+        log_fields:
+          service: postgres
+          message: "2026-01-02 03:04:05.678 UTC [42] ERROR:  invalid input syntax for type json: \"Jane"
+    outputs:
+      - extract_from: postgres
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "invalid input syntax for type json: [removed]")
+              assert_eq!(.level, "error")
+
+  - name: "PostgreSQL email addresses are removed"
+    inputs:
+      - insert_at: postgres
+        type: log
+        log_fields:
+          service: postgres
+          message: "2026-01-02 03:04:05.678 UTC [42] ERROR:  no account for jane@example.com today"
+    outputs:
+      - extract_from: postgres
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "no account for [removed] today")
+              assert_eq!(.level, "error")
+
+  - name: "PostgreSQL column names are kept"
+    inputs:
+      - insert_at: postgres
+        type: log
+        log_fields:
+          service: postgres
+          message: "2026-01-02 03:04:05.678 UTC [42] ERROR:  null value in column \"name\" of relation \"users\" violates not-null constraint"
+    outputs:
+      - extract_from: postgres
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "null value in column <name> of relation <users> violates not-null constraint")
+              assert_eq!(.level, "error")
+
+  - name: "PostgreSQL connection failures are fatal"
+    inputs:
+      - insert_at: postgres
+        type: log
+        log_fields:
+          service: postgres
+          message: "2026-01-02 03:04:05.678 UTC [42] FATAL:  password authentication failed for user \"app_user\""
+    outputs:
+      - extract_from: postgres
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "password authentication failed for user <app_user>")
+              assert_eq!(.level, "fatal")
+
+  - name: "PostgreSQL details are dropped"
+    inputs:
+      - insert_at: postgres
+        type: log
+        log_fields:
+          service: postgres
+          message: "2026-01-02 03:04:05.678 UTC [42] DETAIL:  Key (email)=(jane@example.com) already exists."
+    no_outputs_from: [postgres]
+
+  - name: "PostgreSQL queries are dropped"
+    inputs:
+      - insert_at: postgres
+        type: log
+        log_fields:
+          service: postgres
+          message: "2026-01-02 03:04:05.678 UTC [42] STATEMENT:  INSERT INTO users VALUES ('jane')"
+    no_outputs_from: [postgres]
+
+  - name: "PostgreSQL query continuation lines are dropped"
+    inputs:
+      - insert_at: postgres
+        type: log
+        log_fields:
+          service: postgres
+          message: "\tWHERE name = 'jane'"
+    no_outputs_from: [postgres]
+
+  - name: "PostgreSQL routine messages are dropped"
+    inputs:
+      - insert_at: postgres
+        type: log
+        log_fields:
+          service: postgres
+          message: "2026-01-02 03:04:05.678 UTC [42] LOG:  checkpoint starting: time"
+    no_outputs_from: [postgres]
+
+  - name: Failed backups are errors
+    inputs:
+      - insert_at: backup
+        type: log
+        log_fields:
+          message: "Backup FAILED: 2026-01-02T03:04:05+00:00"
+          timestamp: 2026-01-02T03:04:05Z
+    outputs:
+      - extract_from: backup
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.service, "backup")
+              assert_eq!(.level, "error")
+
+  - name: Refused uploads are errors
+    inputs:
+      - insert_at: backup
+        type: log
+        log_fields:
+          message: "upload failed: An error occurred (AccessDenied)"
+          timestamp: 2026-01-02T03:04:05Z
+    outputs:
+      - extract_from: backup
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.service, "backup")
+              assert_eq!(.level, "error")
+
+  - name: Finished backups are informational
+    inputs:
+      - insert_at: backup
+        type: log
+        log_fields:
+          message: "Backup complete: /home/me/backups/all-2026-01-02.sql.gz"
+          timestamp: 2026-01-02T03:04:05Z
+    outputs:
+      - extract_from: backup
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.service, "backup")
+              assert_eq!(.level, "info")
