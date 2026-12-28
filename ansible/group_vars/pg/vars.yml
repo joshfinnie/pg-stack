@@ -12,3 +12,6 @@ certbot_email: josh@jfin.us
 projects:
   - name: tikicompass
   - name: frndcrm
+  - name: hiretrax
+  - name: intheknow
+  - name: bookledgeclub
