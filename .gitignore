@@ -8,6 +8,12 @@ infra/terraform/*.tfstate.backup
 infra/terraform/.terraform.lock.hcl
 infra/terraform/terraform.tfvars
 
+infra/backups/.terraform/
+infra/backups/*.tfstate
+infra/backups/*.tfstate.backup
+infra/backups/terraform.tfvars
+infra/backups/pg-backup.env
+
 # Platform secrets
 platform/.env
 
