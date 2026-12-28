@@ -3,9 +3,11 @@
 do_token        = "your-digitalocean-api-token"
 ssh_fingerprint = "your-ssh-key-fingerprint"
 ssh_public_key  = "ssh-ed25519 AAAA... your-email@example.com"
+alert_email     = "you@example.com" # Must be verified in your DigitalOcean account
 
 # Optional overrides (defaults shown)
 # username       = "josh"
 # droplet_name   = "pg-core"
 # droplet_region = "nyc3"
 # droplet_size   = "s-1vcpu-1gb"
+# disk_alert_percent = 80

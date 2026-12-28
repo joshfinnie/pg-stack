@@ -37,3 +37,24 @@ variable "droplet_size" {
   type        = string
   default     = "s-1vcpu-1gb"
 }
+
+variable "alert_email" {
+  description = "Email address for disk space alerts. It must be verified in your DigitalOcean account."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[^@\\s]+@[^@\\s]+$", var.alert_email))
+    error_message = "Set alert_email to an email address."
+  }
+}
+
+variable "disk_alert_percent" {
+  description = "How full the disk can get, in percent, before an alert is sent"
+  type        = number
+  default     = 80
+
+  validation {
+    condition     = var.disk_alert_percent > 0 && var.disk_alert_percent < 100
+    error_message = "Set disk_alert_percent between 0 and 100."
+  }
+}

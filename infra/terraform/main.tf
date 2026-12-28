@@ -94,6 +94,21 @@ resource "digitalocean_firewall" "pg_fw" {
   }
 }
 
+# PostgreSQL stops accepting writes when the disk is full.
+resource "digitalocean_monitor_alert" "disk" {
+  description = "${var.droplet_name} disk is over ${var.disk_alert_percent}% full"
+  type        = "v1/insights/droplet/disk_utilization_percent"
+  compare     = "GreaterThan"
+  value       = var.disk_alert_percent
+  window      = "5m"
+  entities    = [digitalocean_droplet.pg.id]
+  enabled     = true
+
+  alerts {
+    email = [var.alert_email]
+  }
+}
+
 resource "local_file" "ansible_inventory" {
   content = <<EOT
 [pg]
