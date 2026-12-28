@@ -10,7 +10,7 @@ A self-hosted PostgreSQL server on DigitalOcean with connection pooling via PgBo
 - **Firewall**: inbound SSH (22), HTTP (80), HTTPS (443), and PgBouncer (6432); outbound TCP, DNS (UDP 53), NTP (UDP 123), and WireGuard (UDP 51820)
 - **fail2ban** — brute-force protection
 - **Ansible** — installs Docker, hardens the server, deploys platform files, and provisions project databases
-- **Daily backups** — scheduled via cron at 3am, 30-day local retention
+- **Daily backups**: scheduled via cron at 3am, kept for 30 days on the server and, once [set up](#off-server-backups), in a private S3 bucket
 
 ## Prerequisites
 
@@ -145,8 +145,45 @@ cd ~/platform && docker compose restart
 cd ~/platform && docker compose pull && docker compose up -d
 
 # Restore from backup
-gunzip -c ~/scripts/backups/all-YYYY-MM-DD.sql.gz | docker exec -i pg-core psql -U postgres
+gunzip -c ~/backups/all-YYYY-MM-DD.sql.gz | docker exec -i pg-core psql -U postgres
 ```
+
+## Off-server backups
+
+`scripts/backup.sh` also uploads to S3 when `~/.config/pg-backup.env` exists on
+the server. Daily backups are kept for 90 days and the last one of each month
+for 400 days. The server's key can only upload. It cannot read, list or delete
+backups, and overwritten ones stay recoverable for 90 days.
+
+1. Create the bucket. Its Terraform state is separate from the droplet's, so
+   this cannot change the server:
+
+   ```bash
+   cd infra/backups
+   terraform init
+   terraform apply -var bucket_name=YOUR-BUCKET
+   ```
+
+2. Optionally, create a daily check on [Healthchecks.io](https://healthchecks.io)
+   to get an email when a backup fails or does not arrive.
+3. Create the upload key and copy it to the server:
+
+   ```bash
+   ./create-key.sh https://hc-ping.com/YOUR-CHECK
+   ssh USER@DROPLET_IP mkdir -p -m 700 .config
+   scp -p pg-backup.env USER@DROPLET_IP:.config/
+   ```
+
+4. Run `make platform` to install the AWS CLI and the new script, then run
+   `./scripts/backup.sh` on the server.
+5. On your own computer, check that the backup restores:
+
+   ```bash
+   ./scripts/restore_test.sh s3://YOUR-BUCKET
+   ```
+
+Repeat the last step now and then. Keep a copy of `infra/backups/terraform.tfstate`
+somewhere safe.
 
 ## Project structure
 
@@ -167,6 +204,7 @@ pg-core/
 │   ├── outputs.tf
 │   ├── cloud-init.yml.tpl         # User + SSH key bootstrap
 │   └── terraform.tfvars.example
+├── infra/backups/                 # S3 bucket for backups (separate Terraform state)
 ├── platform/
 │   ├── docker-compose.yml         # PostgreSQL + PgBouncer
 │   └── .env                       # Generated from vault at deploy time (git-ignored)
@@ -175,7 +213,8 @@ pg-core/
     ├── create_project.sh
     ├── drop_project.sh
     ├── list_projects.sh
-    └── reset_password.sh
+    ├── reset_password.sh
+    └── restore_test.sh            # Proves that a backup restores
 ```
 
 ## Security

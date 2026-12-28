@@ -49,6 +49,12 @@
   changed_when: false
   tags: [platform]
 
+- name: Install the AWS CLI for backup uploads
+  apt:
+    name: awscli
+    state: present
+  tags: [platform]
+
 - name: Schedule daily backup
   cron:
     name: pg-backup
