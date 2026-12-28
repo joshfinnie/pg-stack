@@ -15,11 +15,12 @@ A self-hosted PostgreSQL server on DigitalOcean with connection pooling via PgBo
 
 ## Prerequisites
 
-- [Terraform](https://developer.hashicorp.com/terraform/install)
+- [Terraform](https://developer.hashicorp.com/terraform/install) 1.11 or newer
 - [Ansible](https://docs.ansible.com/ansible/latest/installation_guide/index.html)
 - A [DigitalOcean](https://www.digitalocean.com/) account with an API token and SSH key registered
 - A domain that uses [Porkbun](https://porkbun.com)'s nameservers, for the TLS certificate
-- For [off-server backups](#off-server-backups) only: an AWS account, the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) signed in to it, and Docker on your own computer for the restore test
+- An AWS account and the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) signed in to it, for the Terraform state
+- For [off-server backups](#off-server-backups) only: Docker on your own computer, for the restore test
 
 ## First-time setup
 
@@ -70,9 +71,21 @@ vault_project_passwords: {}
 
 ### 4. Initialize Terraform
 
+Terraform keeps its state in a private S3 bucket, so every computer you deploy from
+sees the same infrastructure. Create the bucket once:
+
+```bash
+./infra/create-state-bucket.sh YOUR-STATE-BUCKET
+```
+
+This saves the bucket's name in `infra/state.hcl`, which git ignores. Then run:
+
 ```bash
 make init
 ```
+
+See [Terraform state](#terraform-state) to use another computer or to move existing
+state into the bucket.
 
 ### 5. Set up the domain
 
@@ -176,7 +189,7 @@ These scripts run on the server (SSH in first with `make ssh`):
 
 | Target | Description |
 |---|---|
-| `make init` | `terraform init` |
+| `make init` | `terraform init`, using the state bucket in `infra/state.hcl` |
 | `make infra` | Apply Terraform (provision/update infrastructure) |
 | `make ansible` | Run the full Ansible playbook |
 | `make ansible TAGS=<tag>` | Run a subset: `security`, `docker`, `platform`, `projects`, `ssl` |
@@ -210,6 +223,32 @@ cd ~/platform && docker compose pull && docker compose up -d
 gunzip -c ~/backups/all-YYYY-MM-DD.sql.gz | docker exec -i pg-core psql -U postgres
 ```
 
+## Terraform state
+
+**On another computer**, sign in to the same AWS account and create `infra/state.hcl`
+before you run `make init`:
+
+```hcl
+bucket = "YOUR-STATE-BUCKET"
+region = "us-east-1"
+```
+
+**To move existing local state into the bucket**, make a private copy of the
+`terraform.tfstate` file, then run this on the computer that has it:
+
+```bash
+cd infra/terraform    # then again in infra/backups
+terraform init -migrate-state -backend-config=../state.hcl
+terraform plan        # in infra/backups, add -var bucket_name=YOUR-BUCKET
+```
+
+The plan should not create or replace anything. If it wants to create a droplet you
+already have, the state is missing. Do not run `make infra` or `make deploy`, because
+they apply changes without asking.
+
+Terraform locks the state during a run, and the bucket keeps every earlier version.
+State can contain sensitive values, so never commit it.
+
 ## Checks
 
 GitHub Actions checks every pull request: Ansible syntax and lint, Terraform
@@ -225,11 +264,12 @@ for 400 days. The server's key can only upload. It cannot read, list or delete
 backups, and overwritten ones stay recoverable for 90 days.
 
 1. Create the bucket. Its Terraform state is separate from the droplet's, so
-   this cannot change the server:
+   this cannot change the server. It needs `infra/state.hcl` from the
+   [first-time setup](#4-initialize-terraform):
 
    ```bash
    cd infra/backups
-   terraform init
+   terraform init -backend-config=../state.hcl
    terraform apply -var bucket_name=YOUR-BUCKET
    ```
 
@@ -249,8 +289,7 @@ backups, and overwritten ones stay recoverable for 90 days.
    ./scripts/restore_test.sh s3://YOUR-BUCKET
    ```
 
-Repeat the last step now and then. Keep a copy of `infra/backups/terraform.tfstate`
-somewhere safe.
+Repeat the last step now and then.
 
 To get an email when a backup fails or does not run, set up
 [logs and alerts](#logs-and-alerts).
@@ -323,6 +362,7 @@ pg-core/
 │   └── group_vars/pg/
 │       ├── vars.yml               # Projects list, domain, and variable references
 │       └── vault.yml              # Encrypted secrets (ansible-vault)
+├── infra/create-state-bucket.sh   # S3 bucket for Terraform state
 ├── infra/terraform/
 │   ├── main.tf                    # Droplet + firewall
 │   ├── variables.tf

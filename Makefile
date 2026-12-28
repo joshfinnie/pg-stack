@@ -7,7 +7,7 @@ ANSIBLE_DIR=ansible
 export PYTHONWARNINGS=ignore:DSA is deprecated
 
 init:
-	cd $(TF_DIR) && terraform init
+	cd $(TF_DIR) && terraform init -backend-config=../state.hcl
 
 infra:
 	cd $(TF_DIR) && terraform apply -auto-approve
