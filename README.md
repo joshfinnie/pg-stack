@@ -7,7 +7,7 @@ A self-hosted PostgreSQL server on DigitalOcean with connection pooling via PgBo
 - **DigitalOcean Droplet** — Ubuntu 22.04, provisioned via Terraform
 - **PostgreSQL 16** — listening on localhost only (port 5432)
 - **PgBouncer**: connection pooler exposed on port 6432 (transaction mode, TLS required)
-- **Let's Encrypt**: certbot issues and renews the certificate PgBouncer uses
+- **Let's Encrypt**: certbot issues and renews the certificate PgBouncer uses, through a DNS challenge at Porkbun
 - **Firewall**: inbound SSH (22), HTTP (80), HTTPS (443), and PgBouncer (6432); outbound TCP, DNS (UDP 53), NTP (UDP 123), and WireGuard (UDP 51820)
 - **fail2ban** — brute-force protection
 - **Ansible**: installs Docker, hardens the server, deploys platform files, provisions project databases, and sets up TLS
@@ -18,7 +18,7 @@ A self-hosted PostgreSQL server on DigitalOcean with connection pooling via PgBo
 - [Terraform](https://developer.hashicorp.com/terraform/install)
 - [Ansible](https://docs.ansible.com/ansible/latest/installation_guide/index.html)
 - A [DigitalOcean](https://www.digitalocean.com/) account with an API token and SSH key registered
-- A domain name you can point at the droplet, for the TLS certificate
+- A domain that uses [Porkbun](https://porkbun.com)'s nameservers, for the TLS certificate
 - For [off-server backups](#off-server-backups) only: an AWS account, the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) signed in to it, and Docker on your own computer for the restore test
 
 ## First-time setup
@@ -56,6 +56,10 @@ Add your secrets:
 ```yaml
 vault_pg_root_password: "a-strong-root-password"
 
+# Created in step 5
+vault_porkbun_api_key: "pk1_..."
+vault_porkbun_secret_key: "sk1_..."
+
 # Add an entry here for each project you define in group_vars/pg/vars.yml
 vault_project_passwords: {}
 #  myapp: "a-strong-project-password"
@@ -67,12 +71,14 @@ vault_project_passwords: {}
 make init
 ```
 
-### 5. Set the domain
+### 5. Set up the domain
 
-Set the domain and the Let's Encrypt contact email in `ansible/group_vars/pg/vars.yml`:
+Set the domain, the registered domain it belongs to, and the Let's Encrypt contact
+email in `ansible/group_vars/pg/vars.yml`:
 
 ```yaml
 domain: db.example.com
+dns_zone: example.com
 certbot_email: you@example.com
 ```
 
@@ -83,7 +89,20 @@ make infra
 cd infra/terraform && terraform output droplet_ip
 ```
 
-Wait for the record to resolve before you deploy. Certbot needs it to issue the certificate.
+Certbot proves that you own the domain by adding a temporary DNS record, so it does
+not need port 80. Create an API key for it at
+[porkbun.com/account/api](https://porkbun.com/account/api), and restrict the key to:
+
+- **IP address:** the droplet's IP
+- **Domain:** your `dns_zone`
+- **Permissions:** `dns`
+
+If the domain has an API access setting on Porkbun, turn it on. Then save both parts
+of the key in the vault:
+
+```bash
+ansible-vault edit ansible/group_vars/pg/vault.yml
+```
 
 ### 6. Deploy
 
@@ -161,7 +180,7 @@ These scripts run on the server (SSH in first with `make ssh`):
 | `make platform` | Copy the platform files and scripts, start the containers, and schedule backups |
 | `make projects` | Provision every project in `vars.yml` |
 | `make add-project DB=<name>` | Provision one project from `vars.yml` |
-| `make ssl` | Issue the TLS certificate and install its renewal hook |
+| `make ssl` | Issue the TLS certificate and set up its renewal |
 | `make deploy` | `infra` + wait for SSH + `ansible` — full deploy from scratch |
 | `make ssh` | Open an SSH session to the droplet |
 | `make psql DB=<name>` | Open `psql` on a project database through PgBouncer |
@@ -174,6 +193,9 @@ These scripts run on the server (SSH in first with `make ssh`):
 docker logs pg-core
 docker logs pg-bouncer
 cat ~/scripts/backup.log
+
+# Test certificate renewal without replacing the certificate
+sudo certbot renew --dry-run
 
 # Restart services
 cd ~/platform && docker compose restart
@@ -230,10 +252,13 @@ pg-core/
 ├── ansible/
 │   ├── ansible.cfg
 │   ├── pg.yaml                    # Main playbook
+│   ├── files/
+│   │   └── certbot-porkbun-hook   # Answers DNS challenges through Porkbun
 │   ├── tasks/                     # security, docker, platform, projects, ssl
 │   ├── templates/
 │   │   ├── certbot-renewal-hook.sh.j2  # Gives PgBouncer the renewed certificate
-│   │   └── env.j2                 # .env template (rendered from vault)
+│   │   ├── env.j2                 # .env template (rendered from vault)
+│   │   └── porkbun.json.j2        # Porkbun API key for certbot (rendered from vault)
 │   └── group_vars/pg/
 │       ├── vars.yml               # Projects list, domain, and variable references
 │       └── vault.yml              # Encrypted secrets (ansible-vault)
@@ -265,7 +290,7 @@ pg-core/
 - SSH key-only authentication (password auth disabled via Ansible)
 - Root login disabled
 - PostgreSQL bound to localhost; all external connections go through PgBouncer, which requires TLS
-- UFW enabled with default-deny for inbound traffic; only SSH, HTTP (for certificate renewal), HTTPS, and PgBouncer allowed
+- UFW enabled with default-deny for inbound traffic; only SSH, HTTPS, and PgBouncer allowed. Ports published by Docker containers bypass UFW
 - fail2ban for brute-force protection
 - Secrets managed via Ansible Vault (never in plaintext in the repo)
 - Backup bucket is private, encrypted, and versioned; the server's AWS key can only upload to it

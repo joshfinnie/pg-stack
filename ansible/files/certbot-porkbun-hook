@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Certbot manual hook that answers DNS challenges through the Porkbun API.
+
+Usage: certbot-porkbun-hook auth|cleanup
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+API = "https://api.porkbun.com/api/json/v3"
+SETTINGS = "/etc/letsencrypt/porkbun.json"
+TIMEOUT = 600
+INTERVAL = 10
+
+
+def call(settings, path, **fields):
+    body = {
+        "apikey": settings["api_key"],
+        "secretapikey": settings["secret_key"],
+        **fields,
+    }
+    request = urllib.request.Request(
+        f"{API}/{path}",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            reply = json.load(response)
+    except urllib.error.HTTPError as error:
+        sys.exit(f"Porkbun returned {error.code}: {error.read().decode(errors='replace')}")
+    except urllib.error.URLError as error:
+        sys.exit(f"Could not reach Porkbun: {error.reason}")
+    if reply.get("status") != "SUCCESS":
+        sys.exit(f"Porkbun refused the request: {reply}")
+    return reply
+
+
+def dig(*args):
+    result = subprocess.run(
+        ["dig", "+short", "+time=5", "+tries=1", *args],
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.split()
+
+
+def wait_for_record(zone, name, value):
+    deadline = time.monotonic() + TIMEOUT
+    while time.monotonic() < deadline:
+        nameservers = dig("NS", zone)
+        if nameservers and all(
+            f'"{value}"' in dig(f"@{server}", "TXT", name) for server in nameservers
+        ):
+            return
+        time.sleep(INTERVAL)
+    sys.exit(f"{name} did not reach every nameserver within {TIMEOUT} seconds")
+
+
+def auth(settings):
+    zone = settings["zone"]
+    domain = os.environ["CERTBOT_DOMAIN"]
+    value = os.environ["CERTBOT_VALIDATION"]
+    name = f"_acme-challenge.{domain}"
+    if not name.endswith(f".{zone}"):
+        sys.exit(f"{domain} is not in the {zone} zone")
+    record = call(
+        settings,
+        f"dns/create/{zone}",
+        type="TXT",
+        name=name[: -len(zone) - 1],
+        content=value,
+        ttl="600",
+    )
+    # Certbot passes this output to the cleanup step.
+    print(record["id"], flush=True)
+    wait_for_record(zone, name, value)
+
+
+def cleanup(settings):
+    record_id = os.environ.get("CERTBOT_AUTH_OUTPUT", "").strip()
+    if record_id:
+        call(settings, f"dns/delete/{settings['zone']}/{record_id}")
+
+
+if __name__ == "__main__":
+    actions = {"auth": auth, "cleanup": cleanup}
+    if len(sys.argv) != 2 or sys.argv[1] not in actions:
+        sys.exit(__doc__)
+    with open(SETTINGS) as file:
+        actions[sys.argv[1]](json.load(file))

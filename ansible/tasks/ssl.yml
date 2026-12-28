@@ -1,14 +1,28 @@
 - name: Install certbot
   apt:
-    name: certbot
+    name:
+      - bind9-dnsutils
+      - certbot
     state: present
   tags: [ssl]
 
-- name: Allow HTTP for certbot challenges
-  ufw:
-    rule: allow
-    port: '80'
-    proto: tcp
+- name: Save Porkbun API key
+  template:
+    src: templates/porkbun.json.j2
+    dest: /etc/letsencrypt/porkbun.json
+    owner: root
+    group: root
+    mode: '0600'
+  diff: false
+  tags: [ssl]
+
+- name: Install DNS challenge hook
+  copy:
+    src: files/certbot-porkbun-hook
+    dest: /usr/local/sbin/certbot-porkbun-hook
+    owner: root
+    group: root
+    mode: '0755'
   tags: [ssl]
 
 - name: Create certs directory
@@ -20,16 +34,29 @@
     mode: '0755'
   tags: [ssl]
 
+- name: Check whether the certificate renews through DNS
+  command: grep -qsF 'manual_auth_hook = /usr/local/sbin/certbot-porkbun-hook' /etc/letsencrypt/renewal/{{ domain }}.conf
+  register: dns_renewal
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [ssl]
+
+# Certbot only saves new renewal settings when it issues a certificate.
 - name: Issue certificate
   command: >
     certbot certonly
-    --standalone
+    --manual
+    --preferred-challenges dns
+    --manual-auth-hook '/usr/local/sbin/certbot-porkbun-hook auth'
+    --manual-cleanup-hook '/usr/local/sbin/certbot-porkbun-hook cleanup'
     --non-interactive
     --agree-tos
     --email {{ certbot_email }}
+    --cert-name {{ domain }}
+    --force-renewal
     -d {{ domain }}
-  args:
-    creates: /etc/letsencrypt/live/{{ domain }}/fullchain.pem
+  when: dns_renewal.rc != 0
   tags: [ssl]
 
 - name: Install renewal hook
@@ -53,10 +80,18 @@
     - src: /etc/letsencrypt/live/{{ domain }}/privkey.pem
       dest: "{{ home_dir }}/platform/certs/privkey.pem"
       mode: '0644'
+  register: certs
   tags: [ssl]
 
 - name: Restart platform to apply TLS
   command: docker compose up -d
   args:
     chdir: "{{ home_dir }}/platform"
+  tags: [ssl]
+
+- name: Restart PgBouncer to load a new certificate
+  command: docker compose restart pgbouncer
+  args:
+    chdir: "{{ home_dir }}/platform"
+  when: certs is changed
   tags: [ssl]
