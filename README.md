@@ -7,7 +7,7 @@ A self-hosted PostgreSQL server on DigitalOcean with connection pooling via PgBo
 - **DigitalOcean Droplet** — Ubuntu 22.04, provisioned via Terraform
 - **PostgreSQL 16** — listening on localhost only (port 5432)
 - **PgBouncer** — connection pooler exposed on port 6432 (transaction mode)
-- **Firewall** — inbound SSH (22) and PgBouncer (6432) only
+- **Firewall**: inbound SSH (22), HTTP (80), HTTPS (443), and PgBouncer (6432); outbound TCP, DNS (UDP 53), NTP (UDP 123), and WireGuard (UDP 51820)
 - **fail2ban** — brute-force protection
 - **Ansible** — installs Docker, hardens the server, deploys platform files, and provisions project databases
 - **Daily backups** — scheduled via cron at 3am, 30-day local retention
