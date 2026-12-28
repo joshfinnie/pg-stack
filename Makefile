@@ -3,6 +3,9 @@
 TF_DIR=infra/terraform
 ANSIBLE_DIR=ansible
 
+# Ansible itself triggers this warning.
+export PYTHONWARNINGS=ignore:DSA is deprecated
+
 init:
 	cd $(TF_DIR) && terraform init
 
