@@ -1,38 +1,41 @@
+---
 - name: Copy platform directory
-  copy:
+  ansible.builtin.copy:
     src: ../platform/
     dest: "{{ home_dir }}/platform/"
     owner: "{{ ansible_user }}"
     group: "{{ ansible_user }}"
-    mode: '0644'
+    mode: "0644"
   tags: [platform]
 
 - name: Template .env from vault
-  template:
+  ansible.builtin.template:
     src: templates/env.j2
     dest: "{{ home_dir }}/platform/.env"
     owner: "{{ ansible_user }}"
     group: "{{ ansible_user }}"
-    mode: '0600'
+    mode: "0600"
   tags: [platform]
 
 - name: Copy scripts directory
-  copy:
+  ansible.builtin.copy:
     src: ../scripts/
     dest: "{{ home_dir }}/scripts/"
     owner: "{{ ansible_user }}"
     group: "{{ ansible_user }}"
-    mode: '0755'
+    mode: "0755"
   tags: [platform]
 
 - name: Start platform services
-  command: docker compose up -d
+  ansible.builtin.command: docker compose up -d
   args:
     chdir: "{{ home_dir }}/platform"
+  register: compose_up
+  changed_when: "'Started' in compose_up.stderr"
   tags: [platform]
 
 - name: Wait for PostgreSQL to be ready
-  command: docker exec pg-core pg_isready -U postgres
+  ansible.builtin.command: docker exec pg-core pg_isready -U postgres
   register: pg_ready
   retries: 10
   delay: 3
@@ -41,7 +44,7 @@
   tags: [platform]
 
 - name: Re-set postgres password with MD5 encryption
-  shell: |
+  ansible.builtin.shell: |
     docker exec -i pg-core psql -U postgres <<'EOF'
     SET password_encryption = 'md5';
     ALTER USER postgres WITH PASSWORD '{{ pg_root_password }}';
@@ -50,13 +53,13 @@
   tags: [platform]
 
 - name: Install the AWS CLI for backup uploads
-  apt:
+  ansible.builtin.apt:
     name: awscli
     state: present
   tags: [platform]
 
 - name: Schedule daily backup
-  cron:
+  ansible.builtin.cron:
     name: pg-backup
     minute: "0"
     hour: "3"
