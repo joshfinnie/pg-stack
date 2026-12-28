@@ -60,11 +60,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: shellcheck scripts/*.sh infra/backups/*.sh
+      - run: shellcheck scripts/*.sh infra/*.sh infra/backups/*.sh
       - run: python3 -m py_compile ansible/files/certbot-porkbun-hook
       - run: docker compose -f platform/docker-compose.yml config --quiet
         env:
           PG_ROOT_PASSWORD: unused
+          COMPOSE_PROFILES: logs
+      - name: Test the log collector
+        run: |
+          docker compose -f platform/docker-compose.yml run --rm --no-deps \
+            vector test /etc/vector/vector.yaml /etc/vector/tests.yaml
+        env:
+          PG_ROOT_PASSWORD: unused
+          POSTHOG_KEY: unused
 
   secrets:
     runs-on: ubuntu-24.04

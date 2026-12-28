@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Creates the server's upload-only AWS key and saves it to pg-backup.env without showing it.
-# Usage: ./create-key.sh [healthchecks-ping-url]
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -25,6 +24,5 @@ BACKUP_BUCKET=$bucket
 AWS_DEFAULT_REGION=$region
 AWS_ACCESS_KEY_ID=$id
 AWS_SECRET_ACCESS_KEY=$secret
-HEALTHCHECK_URL=${1:-}
 SETTINGS
 echo "saved access key $id to infra/backups/$env_file"

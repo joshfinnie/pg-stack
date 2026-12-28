@@ -1,0 +1,102 @@
+# Sends container and backup logs to PostHog. Containers opt in with a
+# logs.service label that is also listed in their json-file logging options.
+data_dir: /var/lib/vector
+
+sources:
+  containers:
+    type: file
+    include: [/var/lib/docker/containers/*/*-json.log]
+  backups:
+    type: file
+    include: [/logs/backup.log]
+
+transforms:
+  opted_in:
+    type: remap
+    inputs: [containers]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      line = object!(parse_json!(string!(.message)))
+      service, err = string(line.attrs."logs.service")
+      if err != null { abort }
+      . = {
+        "service": service,
+        "message": strip_whitespace(strip_ansi_escape_codes(string!(line.log))),
+        "timestamp": parse_timestamp!(line.time, "%+")
+      }
+      if .message == "" { abort }
+
+  by_service:
+    type: route
+    inputs: [opted_in]
+    route:
+      postgres: .service == "postgres"
+
+  # Queries, DETAIL lines and quoted values can hold people's data, so only the
+  # first line of each warning or error is kept, without its values.
+  postgres:
+    type: remap
+    inputs: [by_service.postgres]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      entry, err = parse_regex(.message, r'^\S+ \S+ \S+ \[\d+\] (?P<level>WARNING|ERROR|FATAL|PANIC):\s+(?P<text>.*)$')
+      if err != null { abort }
+      text = replace!(entry.text, r'\b(?P<kind>column|constraint|database|extension|function|index|relation|role|schema|sequence|table|type|user) "(?P<name>[A-Za-z0-9_.-]+)"', "$$kind <$$name>")
+      text = replace(text, r'".*"', "[removed]")
+      text = replace(text, r'".*$', "[removed]")
+      text = replace(text, r'\S+@\S+', "[removed]")
+      .message = text
+      .level = if entry.level == "WARNING" { "warn" } else if entry.level == "ERROR" { "error" } else { "fatal" }
+
+  other_services:
+    type: remap
+    inputs: [by_service._unmatched]
+    source: |
+      message = string!(.message)
+      .level = if match(message, r'\b(ERROR|FATAL|PANIC|CRITICAL)\b') { "error" } else if match(message, r'\bWARN(ING)?\b') { "warn" } else { "info" }
+
+  backup:
+    type: remap
+    inputs: [backups]
+    source: |
+      .service = "backup"
+      .level = if match(string!(.message), r'(?i)\b(failed|error|fatal|incomplete|denied|could not|cannot)\b') { "error" } else { "info" }
+
+  otlp:
+    type: remap
+    inputs: [postgres, other_services, backup]
+    source: |
+      severity = get!({ "info": 9, "warn": 13, "error": 17, "fatal": 21 }, [.level])
+      time = to_unix_timestamp!(timestamp!(.timestamp), unit: "nanoseconds")
+      . = {
+        "resourceLogs": [{
+          "resource": {
+            "attributes": [{ "key": "service.name", "value": { "stringValue": .service } }]
+          },
+          "scopeLogs": [{
+            "scope": { "name": "vector" },
+            "logRecords": [{
+              "timeUnixNano": time,
+              "severityNumber": severity,
+              "severityText": .level,
+              "body": { "stringValue": .message }
+            }]
+          }]
+        }]
+      }
+
+sinks:
+  posthog:
+    type: opentelemetry
+    inputs: [otlp]
+    protocol: http
+    uri: ${POSTHOG_HOST}/i/v1/logs
+    encoding:
+      codec: otlp
+    request:
+      headers:
+        Authorization: Bearer ${POSTHOG_KEY}
+    acknowledgements:
+      enabled: true

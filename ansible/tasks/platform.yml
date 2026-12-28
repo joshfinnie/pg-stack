@@ -26,6 +26,15 @@
     mode: "0755"
   tags: [platform]
 
+- name: Create logs directory
+  ansible.builtin.file:
+    path: "{{ home_dir }}/logs"
+    state: directory
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0755"
+  tags: [platform]
+
 - name: Start platform services
   ansible.builtin.command: docker compose up -d
   args:
@@ -63,6 +72,6 @@
     name: pg-backup
     minute: "0"
     hour: "3"
-    job: "{{ home_dir }}/scripts/backup.sh >> {{ home_dir }}/scripts/backup.log 2>&1"
+    job: "{{ home_dir }}/scripts/backup.sh >> {{ home_dir }}/logs/backup.log 2>&1"
     user: "{{ ansible_user }}"
   tags: [platform]

@@ -15,11 +15,12 @@ A self-hosted PostgreSQL server on DigitalOcean with connection pooling via PgBo
 
 ## Prerequisites
 
-- [Terraform](https://developer.hashicorp.com/terraform/install)
+- [Terraform](https://developer.hashicorp.com/terraform/install) 1.11 or newer
 - [Ansible](https://docs.ansible.com/ansible/latest/installation_guide/index.html)
 - A [DigitalOcean](https://www.digitalocean.com/) account with an API token and SSH key registered
 - A domain that uses [Porkbun](https://porkbun.com)'s nameservers, for the TLS certificate
-- For [off-server backups](#off-server-backups) only: an AWS account, the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) signed in to it, and Docker on your own computer for the restore test
+- An AWS account and the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) signed in to it, for the Terraform state
+- For [off-server backups](#off-server-backups) only: Docker on your own computer, for the restore test
 
 ## First-time setup
 
@@ -56,6 +57,9 @@ Add your secrets:
 ```yaml
 vault_pg_root_password: "a-strong-root-password"
 
+# Optional, for logs and alerts
+# vault_posthog_key: "phc_..."
+
 # Created in step 5
 vault_porkbun_api_key: "pk1_..."
 vault_porkbun_secret_key: "sk1_..."
@@ -67,9 +71,21 @@ vault_project_passwords: {}
 
 ### 4. Initialize Terraform
 
+Terraform keeps its state in a private S3 bucket, so every computer you deploy from
+sees the same infrastructure. Create the bucket once:
+
+```bash
+./infra/create-state-bucket.sh YOUR-STATE-BUCKET
+```
+
+This saves the bucket's name in `infra/state.hcl`, which git ignores. Then run:
+
 ```bash
 make init
 ```
+
+See [Terraform state](#terraform-state) to use another computer or to move existing
+state into the bucket.
 
 ### 5. Set up the domain
 
@@ -173,7 +189,7 @@ These scripts run on the server (SSH in first with `make ssh`):
 
 | Target | Description |
 |---|---|
-| `make init` | `terraform init` |
+| `make init` | `terraform init`, using the state bucket in `infra/state.hcl` |
 | `make infra` | Apply Terraform (provision/update infrastructure) |
 | `make ansible` | Run the full Ansible playbook |
 | `make ansible TAGS=<tag>` | Run a subset: `security`, `docker`, `platform`, `projects`, `ssl` |
@@ -192,7 +208,7 @@ These scripts run on the server (SSH in first with `make ssh`):
 # View logs
 docker logs pg-core
 docker logs pg-bouncer
-cat ~/scripts/backup.log
+cat ~/logs/backup.log
 
 # Test certificate renewal without replacing the certificate
 sudo certbot renew --dry-run
@@ -207,10 +223,37 @@ cd ~/platform && docker compose pull && docker compose up -d
 gunzip -c ~/backups/all-YYYY-MM-DD.sql.gz | docker exec -i pg-core psql -U postgres
 ```
 
+## Terraform state
+
+**On another computer**, sign in to the same AWS account and create `infra/state.hcl`
+before you run `make init`:
+
+```hcl
+bucket = "YOUR-STATE-BUCKET"
+region = "us-east-1"
+```
+
+**To move existing local state into the bucket**, make a private copy of the
+`terraform.tfstate` file, then run this on the computer that has it:
+
+```bash
+cd infra/terraform    # then again in infra/backups
+terraform init -migrate-state -backend-config=../state.hcl
+terraform plan        # in infra/backups, add -var bucket_name=YOUR-BUCKET
+```
+
+The plan should not create or replace anything. If it wants to create a droplet you
+already have, the state is missing. Do not run `make infra` or `make deploy`, because
+they apply changes without asking.
+
+Terraform locks the state during a run, and the bucket keeps every earlier version.
+State can contain sensitive values, so never commit it.
+
 ## Checks
 
 GitHub Actions checks every pull request: Ansible syntax and lint, Terraform
-formatting and validation, shell scripts, the Compose file, and leaked secrets.
+formatting and validation, shell scripts, the Compose file, the log collector's
+rules, and leaked secrets.
 It needs no credentials and never connects to the server.
 
 ## Off-server backups
@@ -221,34 +264,84 @@ for 400 days. The server's key can only upload. It cannot read, list or delete
 backups, and overwritten ones stay recoverable for 90 days.
 
 1. Create the bucket. Its Terraform state is separate from the droplet's, so
-   this cannot change the server:
+   this cannot change the server. It needs `infra/state.hcl` from the
+   [first-time setup](#4-initialize-terraform):
 
    ```bash
    cd infra/backups
-   terraform init
+   terraform init -backend-config=../state.hcl
    terraform apply -var bucket_name=YOUR-BUCKET
    ```
 
-2. Optionally, create a daily check on [Healthchecks.io](https://healthchecks.io)
-   to get an email when a backup fails or does not arrive.
-3. Create the upload key and copy it to the server:
+2. Create the upload key and copy it to the server:
 
    ```bash
-   ./create-key.sh https://hc-ping.com/YOUR-CHECK
+   ./create-key.sh
    ssh USER@DROPLET_IP mkdir -p -m 700 .config
    scp -p pg-backup.env USER@DROPLET_IP:.config/
    ```
 
-4. Run `make platform` to install the AWS CLI and the new script, then run
+3. Run `make platform` to install the AWS CLI and the new script, then run
    `./scripts/backup.sh` on the server.
-5. On your own computer, check that the backup restores:
+4. On your own computer, check that the backup restores:
 
    ```bash
    ./scripts/restore_test.sh s3://YOUR-BUCKET
    ```
 
-Repeat the last step now and then. Keep a copy of `infra/backups/terraform.tfstate`
-somewhere safe.
+Repeat the last step now and then.
+
+To get an email when a backup fails or does not run, set up
+[logs and alerts](#logs-and-alerts).
+
+## Logs and alerts
+
+With a [PostHog](https://posthog.com) project key, the server sends PostHog:
+
+- **PostgreSQL warnings and errors.** Queries, `DETAIL` lines, quoted values and
+  email addresses are removed first, because they can hold people's data.
+  Messages that an application raises itself can still contain other values.
+- **The backup log.**
+- **A `database_backup_succeeded` event** after each backup reaches S3.
+
+1. Add the project's key, which starts with `phc_`, to the vault as
+   `vault_posthog_key`. For PostHog's EU cloud, also change `posthog_host` in
+   `ansible/group_vars/pg/vars.yml`.
+2. Run `make platform`. The first time, this restarts PostgreSQL for a few
+   seconds.
+3. Run `./scripts/backup.sh` on the server, then find the event in PostHog.
+4. In PostHog, save this SQL insight and add a daily alert for a value below 1.
+   Schedule it for after the backup, for example at 5:00 UTC:
+
+   ```sql
+   SELECT count() AS backups
+   FROM events
+   WHERE event = 'database_backup_succeeded'
+     AND timestamp > now() - INTERVAL 25 HOUR
+   ```
+
+[Vector](https://vector.dev) collects the logs, using the settings in
+`platform/vector/`. It can read every container's files, but only sends logs from
+containers that opt in. To add a container, including one from another Compose
+project on the server, give it a name and list the label in its logging options:
+
+```yaml
+labels:
+  logs.service: myapp
+logging:
+  driver: json-file
+  options:
+    labels: logs.service
+```
+
+Its logs are sent in full, so keep private data out of them. The tests for these
+rules also run on every pull request:
+
+```bash
+cd platform
+PG_ROOT_PASSWORD=unused docker compose run --rm --no-deps vector \
+  test /etc/vector/vector.yaml /etc/vector/tests.yaml
+```
 
 ## Project structure
 
@@ -269,6 +362,7 @@ pg-core/
 │   └── group_vars/pg/
 │       ├── vars.yml               # Projects list, domain, and variable references
 │       └── vault.yml              # Encrypted secrets (ansible-vault)
+├── infra/create-state-bucket.sh   # S3 bucket for Terraform state
 ├── infra/terraform/
 │   ├── main.tf                    # Droplet + firewall
 │   ├── variables.tf
@@ -281,7 +375,8 @@ pg-core/
 │   ├── outputs.tf
 │   └── create-key.sh              # Creates the server's upload key
 ├── platform/
-│   ├── docker-compose.yml         # PostgreSQL + PgBouncer
+│   ├── docker-compose.yml         # PostgreSQL + PgBouncer + log collector
+│   ├── vector/                    # What the log collector sends, and its tests
 │   └── .env                       # Generated from vault at deploy time (git-ignored)
 └── scripts/
     ├── backup.sh                  # Daily backup, with optional S3 upload

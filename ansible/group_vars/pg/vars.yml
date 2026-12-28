@@ -3,6 +3,8 @@ pg_root_password: "{{ vault_pg_root_password }}"
 project_passwords: "{{ vault_project_passwords }}"
 porkbun_api_key: "{{ vault_porkbun_api_key }}"
 porkbun_secret_key: "{{ vault_porkbun_secret_key }}"
+posthog_key: "{{ vault_posthog_key | default('') }}"
+posthog_host: https://us.i.posthog.com
 domain: db.finnie.dev
 dns_zone: finnie.dev
 certbot_email: josh@jfin.us

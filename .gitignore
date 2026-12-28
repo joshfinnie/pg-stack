@@ -14,6 +14,8 @@ infra/backups/*.tfstate.backup
 infra/backups/terraform.tfvars
 infra/backups/pg-backup.env
 
+infra/state.hcl
+
 # Platform secrets
 platform/.env
 
