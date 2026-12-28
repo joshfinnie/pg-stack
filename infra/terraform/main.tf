@@ -51,6 +51,12 @@ resource "digitalocean_firewall" "pg_fw" {
 
   inbound_rule {
     protocol         = "tcp"
+    port_range       = "443"
+    source_addresses = ["0.0.0.0/0", "::/0"]
+  }
+
+  inbound_rule {
+    protocol         = "tcp"
     port_range       = "6432"
     source_addresses = ["0.0.0.0/0", "::/0"]
   }
@@ -64,6 +70,18 @@ resource "digitalocean_firewall" "pg_fw" {
   outbound_rule {
     protocol              = "udp"
     port_range            = "53"
+    destination_addresses = ["0.0.0.0/0", "::/0"]
+  }
+
+  outbound_rule {
+    protocol              = "udp"
+    port_range            = "123"
+    destination_addresses = ["0.0.0.0/0", "::/0"]
+  }
+
+  outbound_rule {
+    protocol              = "udp"
+    port_range            = "51820"
     destination_addresses = ["0.0.0.0/0", "::/0"]
   }
 }
