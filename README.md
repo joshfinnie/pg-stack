@@ -6,10 +6,11 @@ A self-hosted PostgreSQL server on DigitalOcean with connection pooling via PgBo
 
 - **DigitalOcean Droplet** — Ubuntu 22.04, provisioned via Terraform
 - **PostgreSQL 16** — listening on localhost only (port 5432)
-- **PgBouncer** — connection pooler exposed on port 6432 (transaction mode)
+- **PgBouncer**: connection pooler exposed on port 6432 (transaction mode, TLS required)
+- **Let's Encrypt**: certbot issues and renews the certificate PgBouncer uses
 - **Firewall**: inbound SSH (22), HTTP (80), HTTPS (443), and PgBouncer (6432); outbound TCP, DNS (UDP 53), NTP (UDP 123), and WireGuard (UDP 51820)
 - **fail2ban** — brute-force protection
-- **Ansible** — installs Docker, hardens the server, deploys platform files, and provisions project databases
+- **Ansible**: installs Docker, hardens the server, deploys platform files, provisions project databases, and sets up TLS
 - **Daily backups**: scheduled via cron at 3am, kept for 30 days on the server and, once [set up](#off-server-backups), in a private S3 bucket
 
 ## Prerequisites
@@ -17,6 +18,8 @@ A self-hosted PostgreSQL server on DigitalOcean with connection pooling via PgBo
 - [Terraform](https://developer.hashicorp.com/terraform/install)
 - [Ansible](https://docs.ansible.com/ansible/latest/installation_guide/index.html)
 - A [DigitalOcean](https://www.digitalocean.com/) account with an API token and SSH key registered
+- A domain name you can point at the droplet, for the TLS certificate
+- For [off-server backups](#off-server-backups) only: an AWS account, the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) signed in to it, and Docker on your own computer for the restore test
 
 ## First-time setup
 
@@ -64,7 +67,27 @@ vault_project_passwords: {}
 make init
 ```
 
-### 5. Deploy
+### 5. Set the domain
+
+Set the domain and the Let's Encrypt contact email in `ansible/group_vars/pg/vars.yml`:
+
+```yaml
+domain: db.example.com
+certbot_email: you@example.com
+```
+
+Create the droplet, then add a DNS A record that points the domain at its IP:
+
+```bash
+make infra
+cd infra/terraform && terraform output droplet_ip
+```
+
+Wait for the record to resolve before you deploy. Certbot needs it to issue the certificate.
+
+### 6. Deploy
+
+From the repository root:
 
 ```bash
 make deploy
@@ -99,14 +122,22 @@ vault_project_passwords:
 **3.** Apply:
 
 ```bash
-make ansible TAGS=projects
+make add-project DB=myapp
 ```
+
+`make projects` applies every project in the list instead.
 
 ### Connect
 
 ```bash
-psql "postgres://myapp_user:PASSWORD@DROPLET_IP:6432/myapp"
+psql "postgres://myapp_user:PASSWORD@db.example.com:6432/myapp?sslmode=verify-full&sslrootcert=system"
 ```
+
+PgBouncer refuses connections without TLS. `sslrootcert=system` needs psql 16 or
+newer; with an older client, use `?sslmode=require`, which encrypts the connection
+but does not check the certificate.
+
+`make psql DB=myapp` opens the same database by IP address and prompts for the password.
 
 ### Ad-hoc operations
 
@@ -126,9 +157,14 @@ These scripts run on the server (SSH in first with `make ssh`):
 | `make init` | `terraform init` |
 | `make infra` | Apply Terraform (provision/update infrastructure) |
 | `make ansible` | Run the full Ansible playbook |
-| `make ansible TAGS=<tag>` | Run a subset: `security`, `docker`, `platform`, `projects` |
+| `make ansible TAGS=<tag>` | Run a subset: `security`, `docker`, `platform`, `projects`, `ssl` |
+| `make platform` | Copy the platform files and scripts, start the containers, and schedule backups |
+| `make projects` | Provision every project in `vars.yml` |
+| `make add-project DB=<name>` | Provision one project from `vars.yml` |
+| `make ssl` | Issue the TLS certificate and install its renewal hook |
 | `make deploy` | `infra` + wait for SSH + `ansible` — full deploy from scratch |
 | `make ssh` | Open an SSH session to the droplet |
+| `make psql DB=<name>` | Open `psql` on a project database through PgBouncer |
 | `make destroy` | Tear down all infrastructure |
 
 ## Maintenance
@@ -137,6 +173,7 @@ These scripts run on the server (SSH in first with `make ssh`):
 # View logs
 docker logs pg-core
 docker logs pg-bouncer
+cat ~/scripts/backup.log
 
 # Restart services
 cd ~/platform && docker compose restart
@@ -193,10 +230,12 @@ pg-core/
 ├── ansible/
 │   ├── ansible.cfg
 │   ├── pg.yaml                    # Main playbook
+│   ├── tasks/                     # security, docker, platform, projects, ssl
 │   ├── templates/
+│   │   ├── certbot-renewal-hook.sh.j2  # Gives PgBouncer the renewed certificate
 │   │   └── env.j2                 # .env template (rendered from vault)
 │   └── group_vars/pg/
-│       ├── vars.yml               # Projects list and variable references
+│       ├── vars.yml               # Projects list, domain, and variable references
 │       └── vault.yml              # Encrypted secrets (ansible-vault)
 ├── infra/terraform/
 │   ├── main.tf                    # Droplet + firewall
@@ -205,11 +244,15 @@ pg-core/
 │   ├── cloud-init.yml.tpl         # User + SSH key bootstrap
 │   └── terraform.tfvars.example
 ├── infra/backups/                 # S3 bucket for backups (separate Terraform state)
+│   ├── main.tf                    # Bucket + upload-only IAM user
+│   ├── variables.tf
+│   ├── outputs.tf
+│   └── create-key.sh              # Creates the server's upload key
 ├── platform/
 │   ├── docker-compose.yml         # PostgreSQL + PgBouncer
 │   └── .env                       # Generated from vault at deploy time (git-ignored)
 └── scripts/
-    ├── backup.sh
+    ├── backup.sh                  # Daily backup, with optional S3 upload
     ├── create_project.sh
     ├── drop_project.sh
     ├── list_projects.sh
@@ -221,10 +264,11 @@ pg-core/
 
 - SSH key-only authentication (password auth disabled via Ansible)
 - Root login disabled
-- PostgreSQL bound to localhost — all external connections go through PgBouncer
-- UFW enabled with default-deny; only SSH and PgBouncer allowed
+- PostgreSQL bound to localhost; all external connections go through PgBouncer, which requires TLS
+- UFW enabled with default-deny for inbound traffic; only SSH, HTTP (for certificate renewal), HTTPS, and PgBouncer allowed
 - fail2ban for brute-force protection
 - Secrets managed via Ansible Vault (never in plaintext in the repo)
+- Backup bucket is private, encrypted, and versioned; the server's AWS key can only upload to it
 - Docker log rotation configured (50 MB / 5 files per container)
 - DigitalOcean droplet monitoring and weekly snapshots enabled
 
