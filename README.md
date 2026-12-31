@@ -42,7 +42,11 @@ Fill in your values:
 do_token        = "dop_v1_xxxxxxxxxxxx"
 ssh_fingerprint = "aa:bb:cc:..."
 ssh_public_key  = "ssh-ed25519 AAAAC3Nz... you@example.com"
+alert_email     = "you@example.com"
 ```
+
+`alert_email` gets the [disk space alert](#disk-space-alert). It must be verified in
+your DigitalOcean account.
 
 ### 3. Create the Ansible vault
 
@@ -293,6 +297,36 @@ Repeat the last step now and then.
 
 To get an email when a backup fails or does not run, set up
 [logs and alerts](#logs-and-alerts).
+
+## Disk space alert
+
+DigitalOcean emails `alert_email` when the droplet's disk has been more than 80% full
+for 5 minutes. PostgreSQL stops accepting writes when the disk is full. The alert runs
+outside the server's containers, so it still works when they are down. To change the
+limit, set `disk_alert_percent` in `terraform.tfvars`.
+
+To add the alert to an existing droplet, set `alert_email` in `terraform.tfvars`, then
+check the plan before you apply it:
+
+```bash
+cd infra/terraform
+terraform plan -out=tfplan
+terraform apply tfplan
+rm tfplan
+```
+
+The plan should only add `digitalocean_monitor_alert.disk`. If it wants to replace the
+droplet, do not apply it.
+
+When you get the alert, see what is using the space:
+
+```bash
+df -h /
+docker system df
+sudo du -xh --max-depth=3 / | sort -h | tail -n 20
+```
+
+`docker image prune -a` removes images that no container uses.
 
 ## Logs and alerts
 
